@@ -1,0 +1,155 @@
+name: Build Vencord Web iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Clone & Build Vencord Web
+        run: |
+          git clone --depth 1 https://github.com/Vendicated/Vencord.git vencord-src
+          cd vencord-src
+          pnpm install --frozen-lockfile || pnpm install
+          pnpm buildWeb
+
+      - name: Create Capacitor iOS Wrapper with Vencord Injection
+        run: |
+          mkdir -p vencord-app/www
+          cd vencord-app
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/ios@6
+
+          cat << 'EOF' > www/index.html
+          <!DOCTYPE html>
+          <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+          <body style="background:#1e1f22;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+          <p>Loading Vencord...</p>
+          </body></html>
+          EOF
+
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "dev.vencord.iosweb",
+            "appName": "Vencord",
+            "webDir": "www",
+            "ios": {
+              "overrideUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+            },
+            "server": {
+              "url": "https://discord.com/app",
+              "cleartext": false,
+              "allowNavigation": [
+                "discord.com",
+                "*.discord.com",
+                "discordapp.com",
+                "*.discordapp.com"
+              ]
+            }
+          }
+          EOF
+
+          npx cap add ios
+          npx cap sync ios
+
+          # نسخ ملفات Vencord المبنية وتوحيد أسمائها
+          mkdir -p ios/App/App/vencord
+          cp -r ../vencord-src/dist/browser/* ios/App/App/vencord/ 2>/dev/null || cp -r ../vencord-src/dist/* ios/App/App/vencord/
+
+          # حقن سكربت Vencord في بداية تحميل الصفحة (.atDocumentStart)
+          cat << 'EOF' > ios/App/App/VencordBridgeViewController.swift
+          import UIKit
+          import WebKit
+          import Capacitor
+
+          class VencordBridgeViewController: CAPBridgeViewController {
+              override func viewDidLoad() {
+                  super.viewDidLoad()
+                  guard let webView = self.webView,
+                        let vencordDir = Bundle.main.url(forResource: "vencord", withExtension: nil),
+                        let files = try? FileManager.default.contentsOfDirectory(at: vencordDir, includingPropertiesForKeys: nil) else { return }
+
+                  for file in files where file.pathExtension == "js" {
+                      if let jsCode = try? String(contentsOf: file, encoding: .utf8) {
+                          let script = WKUserScript(source: jsCode, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+                          webView.configuration.userContentController.addUserScript(script)
+                      }
+                  }
+
+                  for file in files where file.pathExtension == "css" {
+                      if let cssCode = try? String(contentsOf: file, encoding: .utf8) {
+                          let escapedCSS = cssCode.replacingOccurrences(of: "\\", with: "\\\\")
+                                                  .replacingOccurrences(of: "`", with: "\\`")
+                                                  .replacingOccurrences(of: "$", with: "\\$")
+                          let styleJS = "window.addEventListener('DOMContentLoaded',()=>{var s=document.createElement('style');s.innerHTML=`\(escapedCSS)`;document.head.appendChild(s);});"
+                          let cssScript = WKUserScript(source: styleJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+                          webView.configuration.userContentController.addUserScript(cssScript)
+                      }
+                  }
+              }
+          }
+          EOF
+
+          # ربط Storyboard وتضمين المجلد في مشروع Xcode
+          sed -i '' 's/customClass="CAPBridgeViewController"/customClass="VencordBridgeViewController"/g' ios/App/App/Base.lproj/Main.storyboard
+
+          ruby -e '
+          require "xcodeproj"
+          project_path = "ios/App/App.xcodeproj"
+          project = Xcodeproj::Project.open(project_path)
+          target = project.targets.first
+          group = project.main_group["App"]
+          file_ref = group.new_reference("VencordBridgeViewController.swift")
+          target.add_file_references([file_ref])
+          folder_ref = group.new_reference("vencord")
+          target.resources_build_phase.add_file_reference(folder_ref)
+          project.save
+          '
+
+      - name: Build Unsigned Archive & Package IPA
+        run: |
+          cd vencord-app/ios/App
+          if [ -d "App.xcworkspace" ]; then
+            xcodebuild -workspace App.xcworkspace \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -archivePath $PWD/build/App.xcarchive \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              archive
+          else
+            xcodebuild -project App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -archivePath $PWD/build/App.xcarchive \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              archive
+          fi
+
+          APP_PATH=$(find $PWD/build/App.xcarchive/Products/Applications -name "*.app" -maxdepth 1 | head -n 1)
+          mkdir -p Payload
+          cp -r "$APP_PATH" Payload/
+          zip -qry $GITHUB_WORKSPACE/vencord-ios-unsigned.ipa Payload
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vencord-ios-unsigned-ipa
+          path: vencord-ios-unsigned.ipa
