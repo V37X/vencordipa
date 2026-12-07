@@ -114,6 +114,7 @@ jobs:
           file_ref = group.new_reference("VencordBridgeViewController.swift")
           target.add_file_references([file_ref])
           folder_ref = group.new_reference("vencord")
+          folder_ref.last_known_file_type = "folder"
           target.resources_build_phase.add_file_reference(folder_ref)
           project.save
           '
