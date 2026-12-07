@@ -34,10 +34,27 @@ jobs:
 
           cat << 'EOF' > www/index.html
           <!DOCTYPE html>
-          <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-          <body style="background:#1e1f22;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
-          <p>Loading Vencord...</p>
-          </body></html>
+          <html>
+          <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+              <title>Vencord</title>
+              <style>
+                  body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #1e1f22; color: #fff; font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; justify-content: center; align-items: center; overflow: hidden; }
+                  .loader { text-align: center; }
+              </style>
+          </head>
+          <body>
+              <div class="loader">
+                  <h3>جارٍ تحميل فنسكورد...</h3>
+              </div>
+              <script>
+                  setTimeout(() => {
+                      window.location.href = "https://discord.com/app";
+                  }, 1000);
+              </script>
+          </body>
+          </html>
           EOF
 
           cat << 'EOF' > capacitor.config.json
@@ -46,10 +63,11 @@ jobs:
             "appName": "Vencord",
             "webDir": "www",
             "ios": {
-              "overrideUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+              "overrideUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+              "allowsLinkPreview": true,
+              "scrollEnabled": true
             },
             "server": {
-              "url": "https://discord.com/app",
               "cleartext": false,
               "allowNavigation": [
                 "discord.com",
